@@ -1,0 +1,37 @@
+{
+	"name": "pi-roam-daemons",
+	"version": "0.1.0",
+	"type": "module",
+	"description": "Run persistent TypeScript daemons in Pi Roam workspaces with native Chord subscriptions, state, and logs. Trusted server code only.",
+	"engines": {
+		"node": ">=26.15.1"
+	},
+	"peerDependencies": {
+		"@earendil-works/pi-roam": "^1.12.0"
+	},
+	"dependencies": {
+		"acorn": "8.18.0"
+	},
+	"devDependencies": {
+		"@earendil-works/pi-roam": "1.12.0",
+		"typescript": "5.9.3",
+		"@types/node": "22.19.19",
+		"@biomejs/biome": "2.3.5"
+	},
+	"scripts": {
+		"check": "tsc -p . && biome check --error-on-warnings . && pi-roam plugin check .",
+		"test": "node --import @earendil-works/pi-roam/v1/testing/register --test --test-timeout=90000 --test-concurrency=1 test/*.test.ts"
+	},
+	"keywords": [
+		"pi-roam-plugin",
+		"pi-roam",
+		"typescript",
+		"automation"
+	],
+	"license": "MIT",
+	"exports": {
+		"./contract": "./contract.ts",
+		"./scope": "./scope.ts"
+	},
+	"repository": "github:wangyuxinwhy/pi-roam-daemons"
+}

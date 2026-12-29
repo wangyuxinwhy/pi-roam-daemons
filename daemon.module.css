@@ -1,0 +1,154 @@
+/* 与 Session Info 相同的顶部标签和单列滚动区；不再给每一块内容单独开滚动窗口。 */
+.pane {
+	display: flex;
+	flex-direction: column;
+	height: 100%;
+	min-height: 0;
+	min-width: 0;
+	color: var(--semantic-color-text-primary);
+	background: var(--semantic-color-background-canvas);
+}
+.toolbar,
+.row,
+.actions {
+	display: flex;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-small);
+	flex-wrap: wrap;
+}
+.toolbar,
+.row {
+	justify-content: space-between;
+}
+.toolbar {
+	padding: var(--semantic-dimension-space-padding-x-small) var(--semantic-dimension-space-padding-medium);
+}
+.tabs {
+	flex: 1 1 auto;
+	min-width: 0;
+	overflow-x: auto;
+}
+.status,
+.note,
+.label {
+	font: var(--semantic-typography-ui-secondary);
+	color: var(--semantic-color-text-secondary);
+	margin: 0;
+}
+.status {
+	white-space: nowrap;
+}
+.status[data-phase="failed"] {
+	color: var(--semantic-color-text-negative);
+}
+.body {
+	flex: 1 1 auto;
+	min-height: 0;
+	min-width: 0;
+	overflow: auto;
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-large);
+	padding: var(--semantic-dimension-space-padding-medium);
+	user-select: text;
+	-webkit-user-select: text;
+}
+.group,
+.file {
+	display: flex;
+	flex-direction: column;
+	min-width: 0;
+	gap: var(--semantic-dimension-space-gap-small);
+}
+.file {
+	flex: 1 0 auto;
+}
+.actions {
+	gap: var(--semantic-dimension-space-gap-x-small);
+}
+.row h3 {
+	font: var(--semantic-typography-heading-app-6);
+	margin: 0;
+	overflow-wrap: anywhere;
+}
+.pairs {
+	display: grid;
+	grid-template-columns: max-content minmax(0, 1fr);
+	gap: var(--semantic-dimension-space-gap-xx-small) var(--semantic-dimension-space-gap-large);
+	margin: 0;
+	font: var(--semantic-typography-ui-secondary);
+}
+.pairs dt,
+.logs th,
+.logs time {
+	color: var(--semantic-color-text-secondary);
+}
+.pairs dd {
+	margin: 0;
+	overflow-wrap: anywhere;
+}
+.logs {
+	border-collapse: collapse;
+	width: 100%;
+	font: var(--semantic-typography-ui-secondary);
+	font-variant-numeric: tabular-nums;
+}
+.logs th,
+.logs td {
+	border-bottom: var(--semantic-dimension-border-width-small) solid var(--semantic-color-border-secondary);
+	text-align: start;
+	vertical-align: top;
+	padding: var(--semantic-dimension-space-padding-xx-small) var(--semantic-dimension-space-padding-x-small);
+}
+.logs th {
+	font-weight: var(--semantic-font-weight-ui-selected);
+}
+.logs :is(th, td):first-child {
+	width: 1%;
+	white-space: nowrap;
+	padding-inline-start: 0;
+	padding-inline-end: var(--semantic-dimension-space-padding-large);
+}
+.logs td:last-child,
+.code,
+.editor {
+	font: var(--semantic-typography-code-secondary);
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	tab-size: 2;
+}
+.code {
+	margin: 0;
+	min-width: 0;
+}
+/* 行号布局使用块级行，供可见性观察的分块也要有独立的布局框。 */
+.code[data-source-view] > span,
+.code[data-source-view] [data-code-block] {
+	display: block;
+}
+.code[data-long] {
+	--digits: 5ch;
+}
+.line {
+	display: block;
+	position: relative;
+	padding-inline-start: calc(var(--digits, 4ch) + 1.5ch);
+	min-height: 1lh;
+}
+.line::before {
+	content: attr(data-number);
+	position: absolute;
+	inset-inline-start: 0;
+	inline-size: var(--digits, 4ch);
+	text-align: end;
+	color: var(--semantic-color-text-tertiary, var(--semantic-color-text-secondary));
+	user-select: none;
+	-webkit-user-select: none;
+}
+.pane .editor {
+	flex: 1;
+	min-height: 14lh;
+	resize: none;
+	width: 100%;
+	font: var(--semantic-typography-code-secondary);
+}
