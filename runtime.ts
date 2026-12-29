@@ -18,6 +18,7 @@ import { DaemonId, type Data, type Definition, type Report } from "./contract.ts
 import { compile } from "./loader.ts";
 import { daemonsPlugin as p } from "./plugin.ts";
 import type { DaemonScope, Factory } from "./scope.ts";
+import { createStd } from "./std/index.ts";
 
 type Context = Ctx<PiRoamPrincipal>;
 // ThingId 决定排他性；generation 只隔开快速重启时仍在收尾的旧 Attempt。
@@ -163,6 +164,7 @@ export class Slot {
 				throw new Error("Daemon stopped");
 		};
 		const scope: DaemonScope = {
+			std: createStd({ thing: this.thing, workspace, assertActive: check }),
 			config: run.config,
 			thing: this.thing,
 			workspace,

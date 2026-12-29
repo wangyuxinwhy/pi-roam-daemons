@@ -1,4 +1,3 @@
-// 只提供管理工具。Daemon 自身没有 Worker Facet，打开或关闭对话都不改变其生命周期。
 import { defineFacet, obj, opt, str, WorkspaceId, withTicks } from "@earendil-works/pi-roam/v1";
 import { chord } from "@earendil-works/pi-roam/v1/worker";
 import {
@@ -12,7 +11,10 @@ import {
 } from "@earendil-works/pi-roam/v1/worker/harness";
 import { thingMention } from "@earendil-works/pi-roam/v1/worker/mentions";
 import { Daemon, DaemonId, Data, Definition, Logs, Report, Source, Version } from "./contract.ts";
+import { servePassiveDelivery } from "./delivery/worker.ts";
 
+const authoring =
+	"Before writing source, read local.daemons:programming via pi__docs__tools__read. Built-ins: local.daemons:std (std.session.send).";
 const id = obj({ daemon: DaemonId });
 const launch = (action: "start" | "restart") =>
 	defineTool({
@@ -28,14 +30,15 @@ const launch = (action: "start" | "restart") =>
 			return answered({});
 		},
 	});
-export default defineFacet((_host, self) => {
+export default defineFacet((host, self) => {
+	servePassiveDelivery(host);
 	thingTools(self, Daemon, {
 		description:
-			"Daemon: per-workspace TypeScript daemons using native Chord self. Saved code runs only on explicit start, as trusted server code. See local.daemons docs.",
+			"TypeScript daemons with native Chord self and built-in std. See local.daemons:programming. Explicit start runs trusted server code.",
 		tools: ({ here }) => [
 			defineTool({
 				name: "make",
-				description: `Save a new stopped daemon in this session or workspace (${WORKSPACE_FROM}). Omit source for heartbeat. ${MAKER_NOTE}`,
+				description: `Save a new stopped daemon in this session or workspace (${WORKSPACE_FROM}). Omit source for heartbeat. ${authoring} ${MAKER_NOTE}`,
 				parameters: obj({
 					name: str({ min: 1, max: 200 }),
 					source: opt(Source),
@@ -80,7 +83,7 @@ export default defineFacet((_host, self) => {
 			}),
 			defineTool({
 				name: "edit",
-				description: "Replace source on a stopped daemon. Supply the revision you read. Does not run it.",
+				description: `Replace source on a stopped daemon. Supply the revision you read. Does not run it. ${authoring}`,
 				parameters: obj({ daemon: DaemonId, revision: Version, source: Source }),
 				structuredOutputSchema: obj({ revision: Version }),
 				execute: async ({ daemon, revision, source }, _api, context) => {

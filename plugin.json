@@ -2,7 +2,7 @@
 	"name": "local.daemons",
 	"version": "0.1.0",
 	"title": "Pi Roam Daemons",
-	"description": "Run persistent TypeScript daemons in Pi Roam workspaces with native Chord subscriptions, state, and logs. Trusted server code only.",
+	"description": "Run workspace TypeScript daemons with native Chord subscriptions, persistent state and a built-in messaging library. Trusted server code only.",
 	"icon": "monitoring",
 	"requires": ["pi.harness", "pi.sessions", "pi.control", "pi.mentions"]
 }

@@ -138,7 +138,7 @@ for (const directed of [false, true])
 							assert.deepEqual(answer.author, {
 								kind: "plugin",
 								plugin: "local.daemons",
-								name: "Document watcher",
+								name: directed ? `Daemon ${daemon}` : "Document watcher",
 							});
 							return;
 						}

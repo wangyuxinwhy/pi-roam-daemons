@@ -6,13 +6,13 @@ Daemon 是一个具有稳定身份、可编程行为、持久状态和独立生�
 
 ## 安装
 
-在 Pi Roam 的 Plugins → Add plugin 粘贴 `git:github.com/wangyuxinwhy/pi-roam-daemons@v0.1.0`，或在 Pi 运行时执行：
+在 Pi Roam 的 Plugins → Add plugin 粘贴 `git:github.com/wangyuxinwhy/pi-roam-daemons`，或在 Pi 运行时执行：
 
 ```sh
-pi-roam plugin install git:github.com/wangyuxinwhy/pi-roam-daemons@v0.1.0
+pi-roam plugin install git:github.com/wangyuxinwhy/pi-roam-daemons
 ```
 
-已有 `local.daemons` 本地副本时，不要重复安装。
+以上安装地址跟踪默认分支。旧版 `v0.1.0` 不包含标准库。已有 `local.daemons` 本地副本时，不要重复安装。
 
 ## 使用
 
@@ -45,16 +45,35 @@ Factory 同步声明行为，不返回值。`self` 是原生 `Self<PiRoamPrincip
 - `thing` 和 `workspace`：自身 ID 与启动时的真实归属，不是打开页面的路径。归属上层的 Daemon 可能在下层可见，但不能从继承路径修改或启停；要局部部署就创建在 Session 内。
 - `config`：运行时深度冻结的 JSON 配置快照（64 KiB），与源码共用一个版本。持久定义更新不改变当前实例的快照。
 - `state`：独立于定义版本的持久 JSON 数据（64 KiB）。`state.value` 为 Watchable，`state.value.value` 为快照。`state.update(fn, ctx)` 的同步回调在值拥有者的事务内返回下一份对象。`self.document` 则不会由此自动持久化。
+- `std`：绑定当前 Daemon 的[标准库](docs/std.md)，无需导入。
 - `log(...)`：与 `console.log` 一同写入最近 60 条内存日志，每条最多 800 个字符。未捕获的 Routine 异常由 Chord 报告和退避重试，不会自动进入这份日志；在业务代码中按需捕获并记录。
 - `stop()`：请求停止自己的当前代次。先 `await` 完必要写入，再调用并返回。某个 `onLive` 回调返回不等于整个 Daemon 完成，其余订阅可能仍然有效。
 
-没有内置的业务动作。`examples/document-watch.ts` 是完整的原生订阅示例。把源码粘贴到已停止的 Daemon 并保存，另存配置 `{"document":"同一测试 Session 中的文档 ID"}`。它通过 `self.get` 和 `self.on` 观察文档，跳过首次快照；发生变化时才通过 `ctx.get(SessionControl, ...)` 取得 Worker 上的 Remote，发送长度提醒而不是正文。投递可能触发模型费用；快速变化可能合并，示例不承诺逐次投递或停机补偿。
+也可以直接使用原生契约。`examples/document-watch.ts` 是完整的原生订阅示例。把源码粘贴到已停止的 Daemon 并保存，另存配置 `{"document":"同一测试 Session 中的文档 ID"}`。它通过 `self.get` 和 `self.on` 观察文档，跳过首次快照；发生变化时才通过 `ctx.get(SessionControl, ...)` 取得 Worker 上的 Remote，发送长度提醒而不是正文。投递可能触发模型费用；快速变化可能合并，示例不承诺逐次投递或停机补偿。
 
-上面的最小示例会向主对话发送提醒，编辑器的加入和离开也可能触发它。更实用的 [定向监听示例](examples/document-watch-directed.ts) 使用配置 `{"document":"文档 ID","conversation":"十进制对话编号","debounceMs":3000}`。末次变化 3 秒后比较正文，仅在有实际变化时发送差分。目标对话会收到正文片段，可能触发模型费用。每次启动重新建立基线，不保证恰好投递一次。
+上面的最小示例会向主对话发送提醒，编辑器的加入和离开也可能触发它。更实用的 [定向监听示例](examples/document-watch-directed.ts) 使用配置 `{"document":"文档 ID","conversation":"十进制对话编号","debounceMs":3000}`。末次变化 3 秒后比较正文，仅在有实际变化时发送差分。默认模式是 `followUp`，会请求模型处理，可能产生费用。每次启动重新建立基线，不保证恰好投递一次。
+
+## 标准库
+
+在 Session 内创建 Daemon，在 Routine 中使用 `std.session.send`。`conversation` 是所属 Session 中明确指定的十进制字符串，不会回退到主对话。
+
+```ts
+export default function main(self, { std, config }) {
+  self.onLive(async ctx => {
+    await std.session.send({
+      conversation: config.conversation,
+      text: "Monitor online.",
+      mode: "ridealong",
+    }, ctx);
+  });
+}
+```
+
+`steer` 和 `followUp` 在空闲时都启动推理。忙时前者在下一个可干预的位置送达，后者等本轮结束。`ridealong` 只追加上下文，不单独请求推理；如果写入可能重新激活 Stop 后保留的输入，则拒绝投递。定向文档监听也可以在配置中增加 `"mode":"ridealong"`。详见[投递语义与重试](docs/std-session.md)。
 
 ## Agent 管理
 
-在 Code Mode 中用 `api("local__daemons__daemon")` 查看工具。管理依据是 ThingId 而不是名称。
+在 Code Mode 中用 `api("local__daemons__daemon")` 查看工具。管理依据是 ThingId 而不是名称。编写源码前，用 `pi__docs__tools__read` 按需查阅 `local.daemons:programming`、`local.daemons:std` 和 `local.daemons:std-session`（可指定章节 `send`）。
 
 | Tool | 语义 |
 | --- | --- |

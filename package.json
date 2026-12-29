@@ -2,7 +2,7 @@
 	"name": "pi-roam-daemons",
 	"version": "0.1.0",
 	"type": "module",
-	"description": "Run persistent TypeScript daemons in Pi Roam workspaces with native Chord subscriptions, state, and logs. Trusted server code only.",
+	"description": "Run workspace TypeScript daemons with native Chord subscriptions, persistent state and a built-in messaging library. Trusted server code only.",
 	"engines": {
 		"node": ">=26.15.1"
 	},

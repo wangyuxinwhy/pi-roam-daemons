@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/pi-roam/v1";
-import { TEST_MODEL_PROVIDER, testHarness, testServer } from "@earendil-works/pi-roam/v1/testing";
+import { builtInPlugin, TEST_MODEL_PROVIDER, testHarness, testServer } from "@earendil-works/pi-roam/v1/testing";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-roam/v1/worker";
 import { root } from "./plugin-root.ts";
 
@@ -26,6 +26,36 @@ it("agent makes, reads, saves, launches and stops a Daemon from Code Mode", asyn
 			]);
 			assert.equal((await h.ask("Run the approved demo.", ctx)).status, "done");
 			assert.match(h.results()[0]!.text, /3[\s\S]*running[\s\S]*initial[\s\S]*worker demo[\s\S]*stopped/);
+		} finally {
+			await h.close(ctx);
+		}
+	} finally {
+		await t.close(ctx);
+	}
+});
+
+it("an agent can discover std through make/edit and read send by heading via native docs", async () => {
+	const t = await testServer({ plugins: [root, TEST_MODEL_PROVIDER] }, ctx);
+	try {
+		const h = await testHarness(t, { plugins: [root, builtInPlugin("docs")] }, ctx);
+		try {
+			const code = `
+        for (const name of ["make", "edit"]) {
+          const help = await api("local__daemons__daemon__" + name);
+          if (!help.includes("local.daemons:programming") || !help.includes("local.daemons:std")) throw Error(name);
+        }
+        const read = args => tools.pi__docs__tools__read(args);
+        const guide = await read({doc: "local.daemons:programming"});
+        const index = await read({doc: "local.daemons:std"});
+        if (!guide.text.includes("scope") || !index.text.includes("local.daemons:std-session")) throw Error("index");
+        return (await read({doc: "local.daemons:std-session", section: "send"})).text;`;
+			h.respond([
+				fauxAssistantMessage([fauxToolCall("codemode", { code })], { stopReason: "toolUse" }),
+				fauxAssistantMessage("done"),
+			]);
+			await h.ask("Find the daemon standard library.", ctx);
+			assert.match(h.results()[0]!.text, /std.session.send[\s\S]*ridealong/);
+			assert.match(h.sections().get("codemode") ?? "", /built-in std/);
 		} finally {
 			await h.close(ctx);
 		}

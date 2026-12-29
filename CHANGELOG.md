@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+- Add `scope.std.session.send` with explicit conversation targeting and `steer`, `followUp` and passive `ridealong` delivery ([#2](https://github.com/wangyuxinwhy/pi-roam-daemons/issues/2)). Passive delivery rejects rather than resuming retained inputs.
+- Expose the programming guide and API reference through Pi's native docs and agent authoring tools.
+- Allow the directed document watcher to choose a delivery mode. Omitting `mode` still requests a follow-up.
+
 ## [0.1.0]
 
 - Create workspace-scoped TypeScript daemons with native Chord subscriptions, explicit start and stop, persistent state and revision-checked configuration.
