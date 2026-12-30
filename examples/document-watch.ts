@@ -2,7 +2,7 @@ import { type PluginName, sessionOf, ThingPlace } from "@earendil-works/pi-roam/
 import { type DocumentId, DocumentKind } from "@earendil-works/pi-roam/v1/markdown-documents";
 import { WorkspaceKindOf } from "@earendil-works/pi-roam/v1/server";
 import { SessionControl, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
-import type { Factory } from "../scope.ts";
+import type { Factory } from "pi-roam-daemons/scope";
 
 // 配置 {"document":"..."}。目标和投递策略属于这份源码，不是 Daemon 的内置能力。
 const main: Factory = (self, { workspace, thing, config, state, log }) => {

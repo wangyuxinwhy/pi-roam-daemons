@@ -1,6 +1,6 @@
 import { sleep, ThingPlace } from "@earendil-works/pi-roam/v1";
 import { type DocumentId, DocumentKind } from "@earendil-works/pi-roam/v1/markdown-documents";
-import type { Factory } from "../scope.ts";
+import type { Factory } from "pi-roam-daemons/scope";
 
 // One replacement range, in Unicode code points.
 function diff(before: string, after: string) {

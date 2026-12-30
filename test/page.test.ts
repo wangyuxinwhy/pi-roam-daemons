@@ -69,10 +69,13 @@ it("editor saves, starts, survives reopening, stops on a phone", { skip: BROWSER
 		await tab("source");
 		await see(`document.querySelector('[data-source-view] [data-code-look=colored]')`);
 		await shot("source");
+		await click("[data-check]");
+		await see(`document.querySelector('[data-checked=true]')`);
 		await click("[data-edit=source]");
 		const text = String(await b.evaluate(`document.querySelector('[data-input="source"]').value`));
 		assert.ok(text.includes("sleep"));
 		await input("source", text.replace("Tick", "Heartbeat"));
+		await see(`!document.querySelector('[data-checked]')`);
 		await shot("editing");
 		await tab("overview");
 		await tab("source");
@@ -134,7 +137,41 @@ it("editor saves, starts, survives reopening, stops on a phone", { skip: BROWSER
 		await shot("mobile");
 		await fits();
 		await click("[data-edit=source]");
+		await input(
+			"source",
+			`import type { Factory } from "pi-roam-daemons/scope";
+
+const main: Factory = (self, { std }) => {
+  self.onLive(async ctx => {
+    await std.session.send({
+      conversation: 7678,
+      text: "Monitor online.",
+      mode: "ridealong",
+    }, ctx);
+  });
+};
+export default main;`,
+		);
+		await click("[data-check]");
+		await see(`document.querySelector('[data-checked=false]')?.textContent.includes('TS2322')`);
+		await click("[data-severity=error]");
+		await see(
+			`document.activeElement.value?.slice(document.activeElement.selectionStart,document.activeElement.selectionEnd)==='conversation'`,
+		);
+		await fits();
+		await shot("diagnostics");
+		await click("[data-preview]");
+		await see(`document.querySelector('[data-number="6"][data-problem]')`);
+		if (process.env.DAEMON_SHOTS) {
+			await b.size(DESKTOP);
+			await shot("check-preview");
+			await b.size(PHONE);
+		}
+		await click("[data-save]");
+		await see(`document.querySelector('[data-daemon-confirm=stopSave]')`);
 		await click("[data-things-confirm-cancel]");
+		await click("[data-cancel]");
+		await confirm();
 		await see(
 			`!document.querySelector('[data-things-confirm-go]') && document.querySelector('[data-phase=running]')`,
 		);

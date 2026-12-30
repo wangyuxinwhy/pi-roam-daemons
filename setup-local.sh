@@ -11,8 +11,9 @@ link(){
   if [[ -e "$2" && ! -L "$2" ]]; then echo "保留已有依赖 $2，请用干净目录执行。" >&2; exit 1; fi
   ln -sfn "$1" "$2"
 }
-for d in @earendil-works @types react react-dom; do link "$sdk/../../$d" "node_modules/$d"; done
+for d in @earendil-works @types react react-dom undici-types; do link "$sdk/../../$d" "node_modules/$d"; done
 # 构建器要求运行时依赖的 realpath 在这个包自己的 node_modules 下。
+link "$PWD/.tools/node_modules/typescript" node_modules/typescript
 if [[ -L node_modules/acorn ]]; then unlink node_modules/acorn; fi
 if [[ ! -e node_modules/acorn ]]; then cp -R .tools/node_modules/acorn node_modules/acorn; fi
 cmp .tools/node_modules/acorn/package.json node_modules/acorn/package.json

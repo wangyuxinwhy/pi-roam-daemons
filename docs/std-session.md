@@ -33,14 +33,17 @@ Use `ridealong` explicitly for context only. It may start the session worker to 
 Set `config.conversation` to the destination key. This one-shot daemon appends a note on launch without asking for a reply.
 
 ```ts
-export default function main(self, { std, config, stop }) {
+import type { Factory } from "pi-roam-daemons/scope";
+
+const main: Factory = (self, { std, config, stop }) => {
   const { conversation } = config;
   if (typeof conversation !== "string") throw new Error("Missing conversation key");
   self.onLive(async ctx => {
     await std.session.send({ conversation, text: "Monitor online.", mode: "ridealong" }, ctx);
     stop();
   });
-}
+};
+export default main;
 ```
 
 For filtering, debouncing and sending diffs, see the [directed document watcher](../examples/document-watch-directed.ts).

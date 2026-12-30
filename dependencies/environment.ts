@@ -3,11 +3,11 @@ import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { createRequire, isBuiltin } from "node:module";
-import { delimiter, dirname, join, sep } from "node:path";
-import { fileURLToPath } from "node:url";
+import { delimiter, dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { awaitWithContext, BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/pi-roam/v1";
 import type { Definition, Dependencies, DependencyLock } from "../contract.ts";
+import { packageURL } from "./resolve.ts";
 import { dependenciesOf } from "./spec.ts";
 
 const exec = promisify(execFile);
@@ -211,7 +211,7 @@ async function verify(dir: string, lock: DependencyLock, signal: AbortSignal) {
 		throw new Error("Dependency cache changed; remove the damaged environment and prepare again");
 }
 
-export async function openEnvironment(cache: string, definition: Definition, signal: AbortSignal) {
+export async function environmentRoot(cache: string, definition: Definition, signal: AbortSignal) {
 	const { dependencies, lock } = definition;
 	if (!Object.keys(dependencies).length) return undefined;
 	if (!lock || identity(lock.lockfile, lock.npm) !== lock.id) throw new Error("Prepare dependencies before starting");
@@ -224,24 +224,18 @@ export async function openEnvironment(cache: string, definition: Definition, sig
 			throw new Error("Dependency cache missing. Prepare dependencies again");
 		throw e;
 	}
-	const root = await realpath(dir);
+	return realpath(dir);
+}
+export async function openEnvironment(cache: string, definition: Definition, signal: AbortSignal) {
+	const root = await environmentRoot(cache, definition, signal);
+	if (!root) return undefined;
 	// Chord evaluates the plugin itself as a VM script. A real .mjs entry uses Node's import conditions, including ESM-only packages.
 	const entry = createRequire(join(root, "package.json"))("./entry.mjs") as {
 		resolve(name: string): string;
 		load(url: string): Promise<object>;
 	};
 	return (specifier: string) => {
-		const parts = specifier.split("/");
-		const pkg = parts.slice(0, specifier.startsWith("@") ? 2 : 1).join("/");
-		if (
-			!Object.hasOwn(dependencies, pkg) ||
-			isBuiltin(specifier) ||
-			parts.some((p) => !p || p === "." || p === ".." || p === "node_modules" || /[\\%?#:\0]/.test(p))
-		)
-			throw new Error(`Undeclared or unsupported dependency: ${specifier}`);
-		const url = entry.resolve(specifier);
-		if (!url.startsWith("file:") || !fileURLToPath(url).startsWith(join(root, "node_modules", pkg) + sep))
-			throw new Error(`Import outside the dependency: ${specifier}`);
+		const url = packageURL(specifier, definition.dependencies, root, entry.resolve);
 		return () => entry.load(url);
 	};
 }

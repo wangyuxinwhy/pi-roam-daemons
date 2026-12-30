@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Check saved programs and unsaved drafts using TypeScript, the host SDK and prepared package declarations. Add Source diagnostics, the `check` tool and `local.daemons:check`. Drafting no longer requires stopping a run.
+- Type the default heartbeat and examples via `pi-roam-daemons/scope`. TypeScript and Node declarations are now plugin production dependencies; refresh the plugin installation when upgrading.
 - Declare exact public npm packages per daemon. Prepare and review a revision-bound lock separately from startup. Reuse local installations across compatible daemons without changing the plugin.
 - Add the Dependencies tab, `dependencies` and `prepare` tools, and `local.daemons:dependencies`. Existing definitions migrate without packages or a revision bump.
 - Add `scope.std.session.send` with explicit conversation targeting and `steer`, `followUp` and passive `ridealong` delivery ([#2](https://github.com/wangyuxinwhy/pi-roam-daemons/issues/2)). Passive delivery rejects rather than resuming retained inputs.

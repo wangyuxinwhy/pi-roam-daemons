@@ -28,6 +28,9 @@
 	min-width: 0;
 	overflow-x: auto;
 }
+.tabs [role="tab"] {
+	white-space: nowrap;
+}
 .status,
 .note,
 .label {
@@ -166,4 +169,39 @@
 }
 .logs[data-dependencies] td:last-child {
 	text-align: end;
+}
+
+.diagnostics {
+	font: var(--semantic-typography-ui-secondary);
+	color: var(--semantic-color-text-secondary);
+	max-block-size: 12lh;
+	overflow: auto;
+}
+.diagnostics button {
+	display: block;
+	width: 100%;
+	text-align: start;
+	border: 0;
+	background: none;
+	color: inherit;
+	font: inherit;
+	padding: 3px 0;
+	overflow-wrap: anywhere;
+}
+.diagnostics button:enabled {
+	cursor: pointer;
+}
+.diagnostics button:enabled:hover {
+	text-decoration: underline;
+}
+.diagnostics button[data-severity] span {
+	font: var(--semantic-typography-code-secondary);
+	margin-inline-end: 1ch;
+}
+.diagnostics button[data-severity="error"] span,
+.line[data-problem]::before {
+	color: var(--semantic-color-text-negative);
+}
+.line[data-problem] {
+	box-shadow: inset 2px 0 var(--semantic-color-text-negative);
 }

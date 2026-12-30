@@ -5,9 +5,10 @@ Write a single TypeScript file with a synchronous default factory. It receives n
 ## Factory
 
 ```ts
+import type { Factory } from "pi-roam-daemons/scope";
 import { sleep } from "@earendil-works/pi-roam/v1";
 
-export default function main(self, { config, state, log }) {
+const main: Factory = (self, { config, state, log }) => {
   const interval = config.intervalMs ?? 5000;
   if (typeof interval !== "number" || !Number.isFinite(interval) || interval < 1000) {
     throw new Error("Expected intervalMs >= 1000");
@@ -19,7 +20,8 @@ export default function main(self, { config, state, log }) {
       log("tick", state.value.value.ticks);
     }
   });
-}
+};
+export default main;
 ```
 
 Declare Chord references with `self.get` and routines with `self.onLive` or `self.on` in the factory. Return nothing. Do not start work at module scope. `self.on(source, async ({ value }, ctx) => { ... })` sees an initial snapshot and may coalesce changes. Compare business data, not sync activity.
@@ -34,6 +36,10 @@ Use `await ctx.get(...)` inside a routine for short-lived references. Pass the c
 - `std`: built-in helpers. For conversation delivery see [std.session.send](std-session.md) (`local.daemons:std-session`). No import required.
 - `log(...values)`: recent in-memory logs, visible to viewers.
 - `stop()`: request cancellation of this generation. Await necessary writes first, then return. Finishing a routine alone does not stop a daemon.
+
+## Check
+
+Use `import type { Factory } from "pi-roam-daemons/scope"` for contextual typing, not a runtime package. [Check TypeScript](check.md) (`local.daemons:check`) with `check({daemon, revision, source?})`. Omit `source` for the saved version or pass a draft without stopping, saving or running it. Prepare declared dependencies first. Check is not an approval gate.
 
 ## Source and launch
 

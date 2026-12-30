@@ -12,6 +12,9 @@ for (const name of readdirSync(repo)) {
 	if (/\.(?:tsx?|css|md)$/.test(name) || ["package.json", "plugin.json"].includes(name))
 		cpSync(new URL(name, repo), join(root, name));
 }
-for (const dir of ["std", "delivery", "docs", "dependencies"])
+for (const dir of ["std", "delivery", "docs", "dependencies", "check"])
 	cpSync(new URL(dir, repo), join(root, dir), { recursive: true, filter: (path) => !path.endsWith(".png") });
-cpSync(new URL("node_modules/acorn", repo), join(root, "node_modules/acorn"), { recursive: true });
+for (const name of ["acorn", "typescript", "@types/node", "undici-types"]) {
+	const dir = `node_modules/${name}`;
+	cpSync(new URL(dir, repo), join(root, dir), { recursive: true, dereference: true });
+}

@@ -1,6 +1,7 @@
 import { type Caller, callerKeyOf, contribute, defineFacet, forbidden, ThingPlace } from "@earendil-works/pi-roam/v1";
 import { OwnerAccess, ServerRuntime, thingServer } from "@earendil-works/pi-roam/v1/server";
 import { agentsHoldWork } from "@earendil-works/pi-roam/v1/server/control";
+import { checkDefinition } from "./check/server.ts";
 import { Daemon, type DaemonId, Data, Definition, type Dependencies } from "./contract.ts";
 import { prepareEnvironment } from "./dependencies/environment.ts";
 import { dependenciesOf } from "./dependencies/spec.ts";
@@ -132,6 +133,23 @@ export default defineFacet((host) => {
 				definition: () => definition.value,
 				data: () => data.value,
 				report: () => report,
+				check: async ({ source, revision }, ctx) => {
+					await atHome(ctx);
+					const saved = definition.value.value;
+					if (saved.revision !== revision) throw new Error("Revision conflict. Read the definition again");
+					const { cacheDir, worker } = runtime.value;
+					const result = await checkDefinition(
+						saved,
+						source ?? saved.source,
+						cacheDir,
+						worker.entry,
+						ctx.abortSignal,
+					);
+					await atHome(ctx);
+					if (definition.value.value.revision !== revision)
+						throw new Error("Revision changed during check. Check again");
+					return result;
+				},
 				edit: ({ source, revision }, ctx) => change(revision, { source }, ctx),
 				configure: ({ config, revision }, ctx) => change(revision, { config }, ctx),
 				dependencies: ({ revision, dependencies }, ctx) =>

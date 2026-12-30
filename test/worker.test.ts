@@ -18,6 +18,10 @@ it("agent makes, reads, saves, launches and stops a Daemon from Code Mode", asyn
        const prepared = await tools.local__daemons__daemon__prepare({daemon,revision:cleared.revision});
        if(prepared.total || prepared.revision!==cleared.revision) throw Error("Unexpected preparation");
        const before=await tools.local__daemons__daemon__read({daemon});
+       const saved = await tools.local__daemons__daemon__check({daemon, revision:before.revision});
+       if(!saved.ok)throw Error(JSON.stringify(saved.diagnostics));
+       const draft = await tools.local__daemons__daemon__check({daemon,revision:before.revision,source:'export default async function main() {}'});
+       if(draft.ok || draft.diagnostics[0].code!=="DAEMON002") throw Error(JSON.stringify(draft));
        const {revision}=await tools.local__daemons__daemon__edit({daemon,revision:before.revision,source:'export default function main(self, {config,log}) { self.onLive(async () => {log(config.label)}) }'});
        await tools.local__daemons__daemon__start({daemon,revision});
        const next=await tools.local__daemons__daemon__configure({daemon,revision,config:{label:'worker demo'}});
@@ -40,7 +44,7 @@ it("agent makes, reads, saves, launches and stops a Daemon from Code Mode", asyn
 	}
 });
 
-it("an agent can discover std through make/edit and read send by heading via native docs", async () => {
+it("an agent can discover the typed factory and check through make/edit and read std by heading", async () => {
 	const t = await testServer({ plugins: [root, TEST_MODEL_PROVIDER] }, ctx);
 	try {
 		const h = await testHarness(t, { plugins: [root, builtInPlugin("docs")] }, ctx);
@@ -48,10 +52,15 @@ it("an agent can discover std through make/edit and read send by heading via nat
 			const code = `
         for (const name of ["make", "edit"]) {
           const help = await api("local__daemons__daemon__" + name);
+          for (const hint of ["import type { Factory }", "pi-roam-daemons/scope", "const main: Factory", "export default main", "check({daemon, revision, source})"]) {
+            if (!help.includes(hint)) throw Error(name + ": missing " + hint);
+          }
           if (!help.includes("local.daemons:programming") || !help.includes("local.daemons:std")) throw Error(name);
         }
         const read = args => tools.pi__docs__tools__read(args);
         const guide = await read({doc: "local.daemons:programming"});
+        const check = await read({doc:"local.daemons:check"});
+        if (!guide.text.includes("local.daemons:check") || !check.text.includes("pi-roam-daemons/scope")) throw Error("check");
         const index = await read({doc: "local.daemons:std"});
         const deps = await read({doc:"local.daemons:dependencies"});
         if(!deps.text.includes("prepare") || !deps.text.includes("package-lock.json")) throw Error("dependencies");
@@ -64,6 +73,7 @@ it("an agent can discover std through make/edit and read send by heading via nat
 			await h.ask("Find the daemon standard library.", ctx);
 			assert.match(h.results()[0]!.text, /std.session.send[\s\S]*ridealong/);
 			assert.match(h.sections().get("codemode") ?? "", /built-in std/);
+			assert.match(h.sections().get("codemode") ?? "", /Factory from pi-roam-daemons\/scope/);
 		} finally {
 			await h.close(ctx);
 		}

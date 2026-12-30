@@ -68,13 +68,26 @@ export function dependencyStatus({ dependencies, lock }: Definition, report: Rep
 				: "ready";
 	return { direct, total: lock?.total ?? 0, status };
 }
+export const CheckInput = { revision: Version, source: opt(str({ max: 64000 })) };
+export const Diagnostic = obj({
+	severity: union([lit("error"), lit("warning"), lit("info")]),
+	code: str(),
+	message: str(),
+	line: opt(int({ min: 1 })),
+	column: opt(int({ min: 1 })),
+	length: opt(int({ min: 0 })),
+});
+export type Diagnostic = Static<typeof Diagnostic>;
+export const CheckResult = obj({ revision: Version, ok: bool(), diagnostics: arr(Diagnostic) });
+export type CheckResult = Static<typeof CheckResult>;
 export const DaemonView = p.view("daemon");
 export const Daemon = p.thing("daemon", {
-	version: 2,
+	version: 3,
 	make: { atLeast: editor },
 	input: obj({ source: opt(Source), config: opt(Data), dependencies: opt(Dependencies) }),
 	state: { definition: Definition, data: Data, report: Report },
 	methods: {
+		check: method(obj(CheckInput), CheckResult),
 		edit: method(obj({ revision: Version, source: Source })),
 		dependencies: method(obj({ revision: Version, dependencies: Dependencies })),
 		prepare: method(obj({ revision: Version }), Prepared),
@@ -87,7 +100,7 @@ export const Daemon = p.thing("daemon", {
 		read: { label: messages.message("read"), gives: ["definition", "data", "report"], atLeast: viewer },
 		manage: {
 			label: messages.message("edit"),
-			gives: ["read", "edit", "configure", "dependencies", "prepare", "start", "stop", "restart"],
+			gives: ["read", "check", "edit", "configure", "dependencies", "prepare", "start", "stop", "restart"],
 			atLeast: editor,
 		},
 	},

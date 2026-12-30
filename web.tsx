@@ -17,6 +17,7 @@ import {
 	type RouteShape,
 	type ShownLines,
 	StopCircleIcon,
+	TaskAltIcon,
 	type ThingViewProps,
 	thingPage,
 	useAction,
@@ -24,8 +25,17 @@ import {
 	VisibilityIcon,
 } from "@earendil-works/pi-roam/v1/web";
 import { thingMention } from "@earendil-works/pi-roam/v1/web/mentions";
-import { memo, type ReactElement, useMemo, useState } from "react";
-import { Daemon, DaemonView, type Data, dependencyStatus, messages, type Report } from "./contract.ts";
+import { memo, type ReactElement, useMemo, useRef, useState } from "react";
+import {
+	type CheckResult,
+	Daemon,
+	DaemonView,
+	type Data,
+	type Diagnostic,
+	dependencyStatus,
+	messages,
+	type Report,
+} from "./contract.ts";
 import styles from "./daemon.module.css";
 import { dependenciesOf } from "./dependencies/spec.ts";
 
@@ -103,7 +113,8 @@ function Copy({ what, text }: { what: string; text: string }) {
 }
 
 // 只给逻辑行编号，软折行不重编号。用 Pi 同一页的 Shiki，语法加载前直接展示原文。
-const Source = memo(function Source({ text }: { text: string }) {
+const Source = memo(function Source({ text, problems }: { text: string; problems?: Diagnostic[] }) {
+	const marked = useMemo(() => new Set(problems?.map((d) => d.line)), [problems]);
 	const lines = useMemo(() => text.split("\n"), [text]);
 	const [shown, setShown] = useState<ShownLines>();
 	// 常规脚本整份着色，不依赖滚动观察器；大文件仍按可见区域控制 DOM 规模。
@@ -123,7 +134,7 @@ const Source = memo(function Source({ text }: { text: string }) {
 					if (!whole) setShown(range);
 				}}
 				line={(i, content) => (
-					<span className={styles.line} data-number={i + 1}>
+					<span className={styles.line} data-number={i + 1} data-problem={marked.has(i + 1) ? "" : undefined}>
 						{content}
 					</span>
 				)}
@@ -166,7 +177,7 @@ function Logs({ logs }: { logs: Report["logs"] }) {
 
 type Field = "source" | "config" | "dependencies";
 type Draft = { field: Field; revision: number; text: string; original: string; preview: boolean };
-type Ask = { kind: "start" | "restart" | "stopEdit" | "discard" | "prepare"; revision: number };
+type Ask = { kind: "start" | "restart" | "stopSave" | "discard" | "prepare"; revision: number };
 function configOf(text: string): { value?: Data; error?: string } {
 	try {
 		const value = JSON.parse(text);
@@ -205,6 +216,9 @@ function Pane({ held, route }: Props) {
 		stop = useAction(held);
 	const [draft, setDraft] = useState<Draft>();
 	const [ask, setAsk] = useState<Ask>();
+	const filePane = useRef<HTMLElement>(null);
+	const checking = useAction(held);
+	const [checked, setChecked] = useState<{ text: string; revision: number; result?: CheckResult; error?: string }>();
 	const section = route.value;
 	const field = section === "config" || section === "source" || section === "dependencies" ? section : undefined;
 	const config = useMemo(() => JSON.stringify(definition.config, null, 2), [definition.config]);
@@ -214,6 +228,34 @@ function Pane({ held, route }: Props) {
 	const editing = draft && draft.field === section ? draft : undefined;
 	const originalOf = (field?: Field) => (field === "source" ? source : field === "dependencies" ? manifest : config);
 	const text = editing?.text ?? originalOf(field);
+	const current = field === "source" && checked?.text === text && checked.revision === revision ? checked : undefined;
+	async function check() {
+		if (!manage || checking.pending || conflict) return;
+		setChecked(undefined);
+		const outcome = await checking.run((ctx) =>
+			manage.check(editing ? { revision, source: text } : { revision }, ctx),
+		);
+		if (outcome.kind === "done") setChecked({ text, revision, result: outcome.value });
+		if (outcome.kind === "failed") setChecked({ text, revision, error: outcome.error });
+	}
+	function locate(d: Diagnostic) {
+		if (!d.line) return;
+		const pane = filePane.current;
+		const input = pane?.querySelector<HTMLTextAreaElement>('textarea[data-input="source"]');
+		if (!input) {
+			pane?.querySelector(`[data-number="${d.line}"]`)?.scrollIntoView({ block: "center" });
+			return;
+		}
+		const offset =
+			text
+				.split("\n")
+				.slice(0, d.line - 1)
+				.reduce((n, line) => n + line.length + 1, 0) +
+			(d.column ?? 1) -
+			1;
+		input.focus();
+		input.setSelectionRange(offset, offset + (d.length ?? 0));
+	}
 	const json = useMemo(() => configOf(draft?.field === "config" ? draft.text : config), [draft, config]);
 	const error =
 		editing?.field === "dependencies"
@@ -230,7 +272,11 @@ function Pane({ held, route }: Props) {
 		setDraft({ field, original, text: original, revision, preview: false });
 	}
 	async function commit() {
-		if (!manage || !editing || !dirty || conflict || error || busy || (editing.field === "source" && live)) return;
+		if (!manage || !editing || !dirty || conflict || error || busy) return;
+		if (editing.field === "source" && live) {
+			askFor("stopSave");
+			return;
+		}
 
 		const result = await save.run((ctx) => {
 			if (editing.field === "source") return manage.edit({ revision, source: editing.text }, ctx);
@@ -257,7 +303,7 @@ function Pane({ held, route }: Props) {
 			{phases[phase]}
 		</output>
 	);
-	const askStop = ask?.kind === "stopEdit";
+	const askStop = ask?.kind === "stopSave";
 	const discard = ask?.kind === "discard";
 	const preparing = ask?.kind === "prepare";
 	const act = preparing
@@ -265,7 +311,7 @@ function Pane({ held, route }: Props) {
 		: discard
 			? "Discard"
 			: askStop
-				? "Stop and edit"
+				? "Stop and save"
 				: ask?.kind === "restart"
 					? "Restart"
 					: "Start";
@@ -380,13 +426,24 @@ function Pane({ held, route }: Props) {
 					</section>
 				)}
 				{field && (
-					<section className={styles.file}>
+					<section className={styles.file} ref={filePane}>
 						<div className={styles.row}>
 							<span className={styles.label}>
 								{field === "dependencies" && !editing ? summary : field === "source" ? "main.ts" : "JSON"}
 								{field === "config" && pending && !editing ? " · Pending restart" : ""}
 							</span>
 							<div className={styles.actions}>
+								{manage && field === "source" && (
+									<Action
+										label="Check TypeScript"
+										data-check=""
+										aria-busy={checking.pending}
+										disabled={checking.pending || conflict || save.pending}
+										onClick={() => void check()}
+									>
+										<TaskAltIcon />
+									</Action>
+								)}
 								{manage &&
 									(editing ? (
 										<>
@@ -407,10 +464,10 @@ function Pane({ held, route }: Props) {
 												<CloseIcon />
 											</Action>
 											<Action
-												label="Save"
+												label={field === "source" && live ? "Stop and save" : "Save"}
 												data-save=""
 												aria-busy={save.pending}
-												disabled={!dirty || conflict || busy || !!error || (field === "source" && live)}
+												disabled={!dirty || conflict || busy || !!error}
 												onClick={() => void commit()}
 											>
 												<CheckIcon />
@@ -419,12 +476,7 @@ function Pane({ held, route }: Props) {
 									) : (
 										<>
 											{!dirty && (
-												<Action
-													label={field === "source" && live ? "Stop and edit" : "Edit"}
-													data-edit={field}
-													disabled={busy}
-													onClick={() => (field === "source" && live ? askFor("stopEdit") : begin(field))}
-												>
+												<Action label="Edit" data-edit={field} disabled={busy} onClick={() => begin(field)}>
 													<EditIcon />
 												</Action>
 											)}
@@ -445,18 +497,39 @@ function Pane({ held, route }: Props) {
 								<Copy what={tabs[field]} text={text} />
 							</div>
 						</div>
+						{field === "source" && (
+							<>
+								{checking.pending && <output className={styles.note}>Checking…</output>}
+								{current?.error && <ErrorLine text={current.error} />}
+								{current?.result && (
+									<div className={styles.diagnostics} data-checked={current.result.ok} aria-live="polite">
+										{current.result.diagnostics.length === 0
+											? "No issues found"
+											: current.result.diagnostics.map((d) => (
+													<button
+														key={`${d.code}:${d.line}:${d.column}:${d.message}`}
+														type="button"
+														disabled={!d.line}
+														onClick={() => locate(d)}
+														data-severity={d.severity}
+													>
+														<span>
+															{d.line ? `${d.line}:${d.column} ` : ""}
+															{d.code}
+														</span>
+														{d.message}
+													</button>
+												))}
+									</div>
+								)}
+							</>
+						)}
 						{field === "dependencies" && !editing && report.dependencyError && (
 							<ErrorLine text={report.dependencyError} />
 						)}
 						{editing && (
 							<ErrorLine
-								text={
-									conflict
-										? "Version conflict. Copy your draft before canceling."
-										: field === "source" && live
-											? "Stop the daemon to edit."
-											: (error ?? save.error)
-								}
+								text={conflict ? "Version conflict. Copy your draft before canceling." : (error ?? save.error)}
 							/>
 						)}
 						{editing && !editing.preview && manage ? (
@@ -476,7 +549,7 @@ function Pane({ held, route }: Props) {
 								autoCorrect="off"
 								maxLength={field === "source" ? 64000 : undefined}
 								value={text}
-								readOnly={save.pending || (field === "source" && live)}
+								readOnly={save.pending}
 								onValueChange={(next: string) => setDraft({ ...editing, text: next })}
 								onKeyDown={(event) => {
 									if ((event.metaKey || event.ctrlKey) && event.key === "s") {
@@ -513,7 +586,7 @@ function Pane({ held, route }: Props) {
 								)}
 							</>
 						) : field === "source" ? (
-							<Source text={text} />
+							<Source text={text} problems={current?.result?.diagnostics} />
 						) : (
 							<Json text={text} />
 						)}
@@ -528,7 +601,7 @@ function Pane({ held, route }: Props) {
 							: discard
 								? "Discard changes?"
 								: askStop
-									? "Stop and edit source?"
+									? "Stop and save source?"
 									: `${act} “${name}”?`
 					}
 					act={act}
@@ -541,7 +614,7 @@ function Pane({ held, route }: Props) {
 							: discard
 								? "This cannot be undone."
 								: askStop
-									? "Start the daemon manually after editing."
+									? "This stops the current run and saves your draft. Start the daemon manually when ready."
 									: `${ask.kind === "restart" ? "This stops the current run first. " : ""}${lock ? `This runs code from ${lock.total} locked packages. ` : ""}This code can access local files and Pi data with server privileges.`
 					}
 					onConfirm={async (ctx) => {
@@ -554,9 +627,12 @@ function Pane({ held, route }: Props) {
 							await manage.prepare({ revision }, ctx);
 							return;
 						}
-						if (ask.kind === "stopEdit") {
+						if (ask.kind === "stopSave") {
+							if (editing?.field !== "source" || conflict || !dirty || error)
+								throw new Error("Review your draft before saving.");
 							await manage.stop(ctx);
-							begin("source");
+							await manage.edit({ revision, source: editing.text }, ctx);
+							setDraft(undefined);
 							return;
 						}
 						await manage[ask.kind]({ revision: ask.revision }, ctx);

@@ -61,8 +61,11 @@ if(args[0]==='install'&&args.includes('--package-lock-only')){
  fs.writeFileSync('package-lock.json',JSON.stringify({lockfileVersion:3,packages:{'':{dependencies},'node_modules/demo':entry,'node_modules/indirect':entry}}));
 }else if(args[0]==='ci'){
  fs.mkdirSync('node_modules/demo',{recursive:true});
- fs.writeFileSync('node_modules/demo/package.json',JSON.stringify({name:'demo',version,exports:{'.':{import:'./index.mjs',require:'./wrong.cjs'},'./extra':'./extra.cjs'}}));
+ fs.writeFileSync('node_modules/demo/package.json',JSON.stringify({name:'demo',version,exports:{'.':{import:'./index.mjs',require:'./wrong.cjs'},'./extra':'./extra.cjs','./trap':'./trap.mjs'}}));
+ fs.writeFileSync('node_modules/demo/index.d.mts','export declare const version:'+JSON.stringify(version)+';');
  fs.writeFileSync('node_modules/demo/index.mjs','export const version='+JSON.stringify(version));
+ fs.writeFileSync('node_modules/demo/trap.mjs','throw Error("check must not import this module")');
+ fs.writeFileSync('node_modules/demo/trap.d.mts','export {};');
  fs.writeFileSync('node_modules/demo/extra.cjs','module.exports = 7');
 }else process.exit(4);
 `;
@@ -107,6 +110,7 @@ it("independent versions, shared immutable installs, revision-bound offline star
 				const A = withTicks(await c.get(Daemon.contract, a), "manage")!;
 				const B = withTicks(await c.get(Daemon.contract, b), "manage")!;
 				const C = withTicks(await c.get(Daemon.contract, other), "manage")!;
+				assert.equal((await A.check({ revision: 1 }, c)).diagnostics[0]?.code, "DAEMON005");
 				await assert.rejects(A.start({ revision: 1 }, c), /Prepare dependencies/);
 				const [first, second] = await Promise.all([A.prepare({ revision: 1 }, c), C.prepare({ revision: 1 }, c)]);
 				assert.equal(first.revision, 2);
@@ -117,6 +121,12 @@ it("independent versions, shared immutable installs, revision-bound offline star
 				const installed = await B.prepare({ revision: 1 }, c);
 				assert.equal(installed.revision, 2);
 				assert.notEqual(A.definition.value.lock?.id, B.definition.value.lock?.id);
+				const query = {
+					revision: 2,
+					source: `import 'demo/trap';import {version} from 'demo';const pinned:"1.0.0"=version;export default function main(){}`,
+				};
+				assert.deepEqual((await A.check(query, c)).diagnostics, []);
+				assert.equal((await B.check(query, c)).diagnostics[0]?.code, "TS2322");
 				assert.deepEqual(await B.prepare({ revision: 2 }, c), { revision: 2, total: 2, cached: true });
 				await A.start({ revision: 2 }, c);
 				await B.start({ revision: 2 }, c);
@@ -153,6 +163,7 @@ it("independent versions, shared immutable installs, revision-bound offline star
 				assert.equal(C.definition.value.revision, 5);
 				const dir = join(cache, C.definition.value.lock!.id);
 				await writeFile(join(dir, "node_modules/demo/index.mjs"), "throw Error('must not execute')");
+				assert.equal((await C.check({ revision: 5 }, c)).diagnostics[0]?.code, "DAEMON005");
 				await assert.rejects(C.start({ revision: 5 }, c), /cache changed/);
 				await rm(dir, { recursive: true });
 				await assert.rejects(C.start({ revision: 5 }, c), /cache missing/);
@@ -213,6 +224,22 @@ it(
 					const v = withTicks(await c.get(Daemon.contract, params), "manage")!;
 					const prepared = await v.prepare({ revision: 1 }, c);
 					assert.ok(prepared.total >= 2);
+					const sdkCheck = await v.check(
+						{
+							revision: prepared.revision,
+							source: `import {connect} from "@nats-io/transport-node";
+ import {Kvm} from "@nats-io/kv";
+ import type {Factory} from "pi-roam-daemons/scope";
+ const main:Factory=(self)=>{ self.onLive(async()=>{const nc=await connect(); await new Kvm(nc).openBucket("metrics");}); };
+ export default main;`,
+						},
+						c,
+					);
+					assert.deepEqual(
+						sdkCheck.diagnostics.map((d) => d.code),
+						["TS2339"],
+					);
+					assert.match(sdkCheck.diagnostics[0]!.message, /openBucket/);
 					await v.start({ revision: prepared.revision }, c);
 					await until(v.data, (d) => "sdk" in d, within("NATS", c));
 					assert.equal(v.data.value.sdk, true);

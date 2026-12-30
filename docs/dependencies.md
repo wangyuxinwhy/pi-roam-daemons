@@ -13,14 +13,16 @@ Edit **Dependencies** or pass `dependencies` to `make`. Use exact versions, not 
 Import the packages in **Source**. This example checks the SDK without opening a network connection:
 
 ```ts
+import type { Factory } from "pi-roam-daemons/scope";
 import { connect } from "@nats-io/transport-node";
 import { Kvm } from "@nats-io/kv";
 
-export default function main(self, { log }) {
+const main: Factory = (self, { log }) => {
   self.onLive(async () => {
     log("NATS SDK", typeof connect, typeof Kvm.prototype.open);
   });
-}
+};
+export default main;
 ```
 
 Use normal static imports of direct packages and their public JS subpaths. Node selects the `import` condition. A CommonJS default is `module.exports`; named imports depend on Node's detection. Imported values are captured at launch, not live bindings. A hoisted transitive package is not a direct dependency.
