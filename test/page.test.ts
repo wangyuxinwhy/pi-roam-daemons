@@ -173,6 +173,26 @@ it("editor saves, starts, survives reopening, stops on a phone", { skip: BROWSER
 		await see(`document.querySelector('[data-source-view] [data-code-look=colored]')`);
 		await fits();
 		await shot("watch");
+		await tab("dependencies");
+		await click("[data-edit=dependencies]");
+		await input("dependencies", '{"@nats-io/kv":"latest"}');
+		await see(
+			`document.querySelector('[data-save]:disabled') && document.body.innerText.includes('exact npm version')`,
+		);
+		await input("dependencies", '{"@nats-io/transport-node":"3.5.0","@nats-io/kv":"3.5.0"}');
+		await click("[data-save]:enabled");
+		await see(`document.querySelector('[data-dependencies]')?.innerText.includes('@nats-io/kv')`);
+		await fits();
+		await click("[data-prepare]");
+		await see(`document.querySelector('[data-daemon-confirm=prepare]')`);
+		if (process.env.DAEMON_NPM_TESTS === "1") {
+			await confirm();
+			await see(`document.querySelector('[data-start]:enabled') && document.querySelector('details')`);
+			await shot("dependencies");
+			await click("[data-daemon-pane] summary");
+			await see(`document.querySelector('details[open]')?.innerText.includes('lockfileVersion')`);
+		} else await click("[data-things-confirm-cancel]");
+		await tab("source");
 
 		await b.colorScheme("dark");
 		await shot("watch-dark");

@@ -152,3 +152,18 @@
 	width: 100%;
 	font: var(--semantic-typography-code-secondary);
 }
+
+.lock summary {
+	cursor: pointer;
+	font: var(--semantic-typography-ui-secondary);
+	color: var(--semantic-color-text-secondary);
+}
+.logs[data-dependencies] td:first-child {
+	width: auto;
+	white-space: normal;
+	overflow-wrap: anywhere;
+	font: var(--semantic-typography-code-secondary);
+}
+.logs[data-dependencies] td:last-child {
+	text-align: end;
+}

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { formatWithOptions } from "node:util";
 import {
+	awaitWithContext,
 	BACKGROUND_CONTEXT,
 	type Ctx,
 	type Host,
@@ -15,7 +16,8 @@ import {
 	withAbortSignal,
 } from "@earendil-works/pi-roam/v1";
 import { DaemonId, type Data, type Definition, type Report } from "./contract.ts";
-import { compile } from "./loader.ts";
+import { openEnvironment } from "./dependencies/environment.ts";
+import { compile, type Instantiate } from "./loader.ts";
 import { daemonsPlugin as p } from "./plugin.ts";
 import type { DaemonScope, Factory } from "./scope.ts";
 import { createStd } from "./std/index.ts";
@@ -23,7 +25,15 @@ import { createStd } from "./std/index.ts";
 type Context = Ctx<PiRoamPrincipal>;
 // ThingId 决定排他性；generation 只隔开快速重启时仍在收尾的旧 Attempt。
 export const Run = p.local("run", { version: 1, params: { thing: DaemonId, generation: str() }, members: {} });
-const initial = (): Report => ({ phase: "stopped", activeRevision: null, started: 0, error: "", logs: [] });
+const initial = (): Report => ({
+	phase: "stopped",
+	activeRevision: null,
+	started: 0,
+	error: "",
+	logs: [],
+	preparing: false,
+	dependencyError: "",
+});
 const reason = (e: unknown) => String(e instanceof Error ? e.message : e).slice(0, 1200);
 
 // 隔离持久定义与正在运行的代码，嵌套对象、数组同样冻结。
@@ -75,7 +85,33 @@ export class Slot {
 	private log(text: string) {
 		this.publish({ logs: [...this.report.logs.slice(-59), { at: Date.now(), text: text.slice(0, 800) }] });
 	}
+	private preparation?: AbortController;
+	cancelPreparation() {
+		this.preparation?.abort();
+	}
+	// Do not hold the management queue across npm I/O: a running generation can still stop.
+	async prepare<T>(ctx: Context, run: (signal: AbortSignal) => Promise<T>) {
+		if (this.preparation) throw new Error("Dependencies already preparing");
+		const controller = new AbortController();
+		this.preparation = controller;
+		const signal = AbortSignal.any([
+			controller.signal,
+			AbortSignal.timeout(180000),
+			...(ctx.abortSignal ? [ctx.abortSignal] : []),
+		]);
+		this.publish({ preparing: true, dependencyError: "" });
+		try {
+			return await run(signal);
+		} catch (e) {
+			if (!controller.signal.aborted) this.publish({ dependencyError: reason(e) });
+			throw e;
+		} finally {
+			this.preparation = undefined;
+			this.publish({ preparing: false });
+		}
+	}
 	saved(revision: number) {
+		this.publish({ dependencyError: "" });
 		if (!this.active) this.publish({ phase: "stopped", error: "", started: 0 });
 		this.log(`Saved v${revision}${this.active ? " (pending restart)" : ""}`);
 	}
@@ -90,13 +126,21 @@ export class Slot {
 		this.publish({ phase: error ? "failed" : "stopped", activeRevision: null, error });
 		this.log(message);
 	}
-	async start(host: Host<PiRoamPrincipal>, definition: Definition, workspace: WorkspaceId, ctx: Context) {
+	async start(
+		host: Host<PiRoamPrincipal>,
+		definition: Definition,
+		workspace: WorkspaceId,
+		ctx: Context,
+		cacheDir: string,
+		restart: boolean,
+	) {
 		const { source, revision } = definition;
-		if (this.active) {
-			if (this.report.activeRevision !== revision) throw new Error("Restart to apply the new configuration");
+		if (this.active && !restart) {
+			if (this.report.activeRevision !== revision)
+				throw new Error("Restart to apply the saved configuration or dependencies");
 			return;
 		}
-		this.publish({ phase: "starting", activeRevision: revision, started: Date.now(), error: "" });
+
 		const controller = new AbortController();
 		const signal = AbortSignal.any([
 			controller.signal,
@@ -104,6 +148,22 @@ export class Slot {
 			...(ctx.abortSignal ? [ctx.abortSignal] : []),
 		]);
 		const opening = withAbortSignal(signal, ctx);
+		// Validate the snapshot and all import paths before disturbing the active generation.
+		let load: Instantiate;
+		try {
+			const program = compile(source, `daemon-${this.thing}.ts`);
+			const env = await openEnvironment(cacheDir, definition, signal).catch((error) => {
+				if (!signal.aborted) this.publish({ dependencyError: reason(error) });
+				throw error;
+			});
+			load = program.link(env);
+			signal.throwIfAborted();
+		} catch (e) {
+			if (!this.active) this.stop(`Start failed: ${reason(e)}`, reason(e));
+			throw e;
+		}
+		if (this.active) this.stop("Restarting");
+		this.publish({ phase: "starting", activeRevision: revision, started: Date.now(), error: "" });
 		try {
 			const generation = randomUUID();
 			const log = (...args: unknown[]) => {
@@ -111,7 +171,6 @@ export class Slot {
 					this.log(formatWithOptions({ depth: 4, maxArrayLength: 20, maxStringLength: 700 }, ...args));
 			};
 			const config = freeze(structuredClone(definition.config));
-			const load = compile(source, `daemon-${this.thing}.ts`);
 			const place = await host.get(ThingPlace, { thing: this.thing }, opening);
 			if (place.workspace.value !== workspace) {
 				place.release();
@@ -119,7 +178,10 @@ export class Slot {
 			}
 			let main: Factory;
 			try {
-				main = load(log);
+				main = await awaitWithContext(load(log, signal), opening);
+				signal.throwIfAborted();
+				if (place.state.value.kind !== "live" || place.workspace.value !== workspace)
+					throw new Error("Daemon moved during start");
 			} catch (e) {
 				place.release();
 				throw e;

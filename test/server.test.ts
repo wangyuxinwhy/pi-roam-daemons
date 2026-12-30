@@ -119,6 +119,7 @@ it("server authority is not granted by a shared Editor role", async () => {
 	const thing = await k.thingIn(k.pi);
 	await k.holding(editor, k.pi, thing, async (ref, c) => {
 		const v = edit(ref);
+		await assert.rejects(v.prepare({ revision: 1 }, c), /owner/i);
 		await assert.rejects(v.start({ revision: 1 }, c), /owner/i);
 		assert.equal(v.report.value.phase, "stopped");
 	});

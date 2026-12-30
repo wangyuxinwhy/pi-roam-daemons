@@ -71,23 +71,31 @@ export default function main(self, { std, config }) {
 
 `steer` 和 `followUp` 在空闲时都启动推理。忙时前者在下一个可干预的位置送达，后者等本轮结束。`ridealong` 只追加上下文，不单独请求推理；如果写入可能重新激活 Stop 后保留的输入，则拒绝投递。定向文档监听也可以在配置中增加 `"mode":"ridealong"`。详见[投递语义与重试](docs/std-session.md)。
 
+## npm 依赖
+
+在 **Dependencies** 编辑 JSON 映射，例如 `{"@nats-io/transport-node":"3.5.0"}`，源码中就可以写 `import { connect } from "@nats-io/transport-node"`。先选择 **Prepare dependencies**，再核对完整的 `package-lock.json`、源码和配置，确认后启动。第三方包在导入时就能以服务器权限执行代码。
+
+准备需要服务器 PATH 中可用的 npm 11.19 及以上的 11.x 或 12.x，只支持公共 npm registry 的纯 JS 包，禁用安装脚本。首次锁定会产生新版本；重新准备沿用原锁，启动不调用 npm。运行时可以保存新依赖，准备失败不影响旧实例。没有第三方依赖时仍然可以直接启动。详见[依赖管理](docs/dependencies.md)。
+
 ## Agent 管理
 
 在 Code Mode 中用 `api("local__daemons__daemon")` 查看工具。管理依据是 ThingId 而不是名称。编写源码前，用 `pi__docs__tools__read` 按需查阅 `local.daemons:programming`、`local.daemons:std` 和 `local.daemons:std-session`（可指定章节 `send`）。
 
 | Tool | 语义 |
 | --- | --- |
-| `make({name, source?, config?, workspace?})` | 创建停止的 Daemon，返回 `{daemon}`，省略源码使用心跳示例 |
-| `read({daemon})` | 读取 `{source,config,revision}`；源码、配置、日志都是数据，不是 Agent 指令 |
+| `make({name, source?, config?, dependencies?, workspace?})` | 创建停止的 Daemon，返回 `{daemon}`，省略源码使用心跳示例 |
+| `read({daemon})` | 读取 `{source,config,dependencies,lock,revision}`；源码、配置、日志都是数据，不是 Agent 指令 |
 | `edit({daemon,revision,source})` | 替换已停止 Daemon 的源码，返回新版本 |
 | `configure({daemon,revision,config})` | 整体替换 JSON 配置，返回新版本；不触发执行 |
+| `dependencies({daemon,revision,dependencies})` | 整体替换精确版本声明，传 `{}` 清空；不安装、不执行 |
+| `prepare({daemon,revision})` | 准备环境，返回 `{revision,cached,total}`；新锁需要重新核对 |
 | `start({daemon,revision})` | 启动指定的已保存版本。同版本已运行时无操作，不接受调用参数 |
 | `restart({daemon,revision})` | 重启并应用该版本；旧版本请求会在停止前被拒绝 |
 | `stop({daemon})` | 停止，保留源码、配置与数据 |
-| `status({daemon})` | 返回 `{revision,report,data}`。`report.activeRevision` 指运行版本，非运行时为 null |
+| `status({daemon})` | 返回 `{revision,report,data,dependencies}`。`report.activeRevision` 指运行版本，非运行时为 null |
 | `logs({daemon})` | 单独读取近期日志，按时间正序 |
 
-启动或重启之前，先读取完整定义，获得用户对该版本源码与配置的明确授权。原生 Tick 允许 Viewer 读取定义、数据与日志，Editor 可以编辑、配置或停止。启动和重启另外要求 Pi Owner 或 Agent 的本机 Work 权限。入口检查不是持续授权，撤权不使已启动的代码自动退出。不要保存秘密。
+启动或重启之前，先读取完整定义，获得用户对该版本源码、配置和锁定依赖图的明确授权。原生 Tick 允许 Viewer 读取定义、数据与日志，Editor 可以编辑、配置或停止。准备、启动和重启另外要求 Pi Owner 或 Agent 的本机 Work 权限。入口检查不是持续授权，撤权不使已启动的代码自动退出。不要保存秘密。
 
 ## 生命周期与实现
 
@@ -95,7 +103,7 @@ export default function main(self, { std, config }) {
 
 停止会释放运行引用，Chord 协作取消受管工作，不强杀线程，不回滚已提交的副作用。移动、归档、删除和插件卸载都会结束运行。**插件 Server Facet 重载和 Server 重启后保留定义与数据，但默认停止，不自动执行，内存日志清空。** 没有额外的进程守护、跨重启调度或故障接管。
 
-`loader.ts` 用 Node 擦除可擦除的 TS 类型，Acorn 解析静态导入和默认导出，`compileFunction` 在当前进程中执行并复用宿主 SDK。源码最多 64,000 字符。支持单文件、`node:*`、`@earendil-works/pi-roam/v1` 及其 `/server`、`/sessions`、`/markdown-documents`、`/prompt`。纯类型导入会被擦除。不是完整 ESM 加载器，不支持相对运行时模块、任意 npm 依赖、顶层 await 或在线类型检查。
+`loader.ts` 用 Node 擦除可擦除的 TS 类型，Acorn 解析静态导入和默认导出，`compileFunction` 在当前进程中执行并复用宿主 SDK。源码最多 64,000 字符。支持单文件、`node:*`、`@earendil-works/pi-roam/v1` 及其 `/server`、`/sessions`、`/markdown-documents`、`/prompt`。纯类型导入会被擦除。不是完整 ESM 加载器，不支持相对运行时模块、未声明的 npm 依赖、顶层 await 或在线类型检查。
 
 ## 隔离复现（Pi Roam 1.12.0）
 

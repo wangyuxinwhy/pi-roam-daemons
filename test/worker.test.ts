@@ -11,6 +11,12 @@ it("agent makes, reads, saves, launches and stops a Daemon from Code Mode", asyn
 		const h = await testHarness(t, { plugins: [root] }, ctx);
 		try {
 			const code = `const {daemon}=await tools.local__daemons__daemon__make({name:'Test',config:{label:'initial'}});
+       const changed = await tools.local__daemons__daemon__dependencies({daemon,revision:1,dependencies:{croner:"9.0.0"}});
+       const pending = await tools.local__daemons__daemon__status({daemon});
+       if(pending.dependencies.status!=="unprepared") throw Error("Expected unprepared");
+       const cleared = await tools.local__daemons__daemon__dependencies({daemon,revision:changed.revision,dependencies:{}});
+       const prepared = await tools.local__daemons__daemon__prepare({daemon,revision:cleared.revision});
+       if(prepared.total || prepared.revision!==cleared.revision) throw Error("Unexpected preparation");
        const before=await tools.local__daemons__daemon__read({daemon});
        const {revision}=await tools.local__daemons__daemon__edit({daemon,revision:before.revision,source:'export default function main(self, {config,log}) { self.onLive(async () => {log(config.label)}) }'});
        await tools.local__daemons__daemon__start({daemon,revision});
@@ -25,7 +31,7 @@ it("agent makes, reads, saves, launches and stops a Daemon from Code Mode", asyn
 				fauxAssistantMessage([fauxText("done")]),
 			]);
 			assert.equal((await h.ask("Run the approved demo.", ctx)).status, "done");
-			assert.match(h.results()[0]!.text, /3[\s\S]*running[\s\S]*initial[\s\S]*worker demo[\s\S]*stopped/);
+			assert.match(h.results()[0]!.text, /5[\s\S]*running[\s\S]*initial[\s\S]*worker demo[\s\S]*stopped/);
 		} finally {
 			await h.close(ctx);
 		}
@@ -47,6 +53,8 @@ it("an agent can discover std through make/edit and read send by heading via nat
         const read = args => tools.pi__docs__tools__read(args);
         const guide = await read({doc: "local.daemons:programming"});
         const index = await read({doc: "local.daemons:std"});
+        const deps = await read({doc:"local.daemons:dependencies"});
+        if(!deps.text.includes("prepare") || !deps.text.includes("package-lock.json")) throw Error("dependencies");
         if (!guide.text.includes("scope") || !index.text.includes("local.daemons:std-session")) throw Error("index");
         return (await read({doc: "local.daemons:std-session", section: "send"})).text;`;
 			h.respond([

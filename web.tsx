@@ -1,4 +1,4 @@
-// Web 只管理当前 Thing。概览、源码、配置、日志是同一对象的四个视角，跟随 Pi 的地址和后退。
+// Web 只管理当前 Thing。概览、源码、配置、日志是同一对象的不同视角，跟随 Pi 的地址和后退。
 import { CopyButton, IconButton, type IconButtonProps, Tabs, TextArea, Tooltip } from "@earendil-works/elanor-react";
 import { defineFacet, Translations } from "@earendil-works/pi-roam/v1";
 import {
@@ -9,6 +9,7 @@ import {
 	CodeLines,
 	CodeText,
 	ConfirmSheet,
+	DownloadIcon,
 	EditIcon,
 	ErrorLine,
 	MonitoringIcon,
@@ -24,10 +25,17 @@ import {
 } from "@earendil-works/pi-roam/v1/web";
 import { thingMention } from "@earendil-works/pi-roam/v1/web/mentions";
 import { memo, type ReactElement, useMemo, useState } from "react";
-import { Daemon, DaemonView, type Data, messages, type Report } from "./contract.ts";
+import { Daemon, DaemonView, type Data, dependencyStatus, messages, type Report } from "./contract.ts";
 import styles from "./daemon.module.css";
+import { dependenciesOf } from "./dependencies/spec.ts";
 
-const tabs = { overview: "Overview", source: "Source", config: "Config", logs: "Logs" } as const;
+const tabs = {
+	overview: "Overview",
+	source: "Source",
+	dependencies: "Dependencies",
+	config: "Config",
+	logs: "Logs",
+} as const;
 type Tab = keyof typeof tabs;
 const names = Object.keys(tabs) as Tab[];
 const routeShape: RouteShape<Tab> = {
@@ -156,9 +164,9 @@ function Logs({ logs }: { logs: Report["logs"] }) {
 	);
 }
 
-type Field = "source" | "config";
+type Field = "source" | "config" | "dependencies";
 type Draft = { field: Field; revision: number; text: string; original: string; preview: boolean };
-type Ask = { kind: "start" | "restart" | "stopEdit" | "discard"; revision: number };
+type Ask = { kind: "start" | "restart" | "stopEdit" | "discard" | "prepare"; revision: number };
 function configOf(text: string): { value?: Data; error?: string } {
 	try {
 		const value = JSON.parse(text);
@@ -169,9 +177,26 @@ function configOf(text: string): { value?: Data; error?: string } {
 		return { error: `Invalid JSON: ${e instanceof Error ? e.message : String(e)}` };
 	}
 }
+function dependencyError(text: string) {
+	try {
+		dependenciesOf(JSON.parse(text));
+		return undefined;
+	} catch (e) {
+		return e instanceof Error ? e.message : "Invalid dependencies";
+	}
+}
 function Pane({ held, route }: Props) {
 	const { name, definition, data, report } = held.data;
-	const { revision, source } = definition;
+	const { revision, source, dependencies, lock } = definition;
+	const { direct, status: packageState, total } = dependencyStatus(definition, report);
+	const needsPrepare = packageState === "unprepared" || packageState === "failed";
+	const summary = {
+		ready: direct ? `${direct} direct · ${total} locked` : "No dependencies",
+		preparing: "Preparing…",
+		unprepared: "Not prepared",
+		failed: "Failed",
+	}[packageState];
+	const manifest = useMemo(() => JSON.stringify(dependencies, null, 2), [dependencies]);
 	const { phase, activeRevision, logs, started } = report;
 	const live = phase === "running" || phase === "starting";
 	const pending = live && activeRevision !== revision;
@@ -181,20 +206,27 @@ function Pane({ held, route }: Props) {
 	const [draft, setDraft] = useState<Draft>();
 	const [ask, setAsk] = useState<Ask>();
 	const section = route.value;
-	const field = section === "config" || section === "source" ? section : undefined;
+	const field = section === "config" || section === "source" || section === "dependencies" ? section : undefined;
 	const config = useMemo(() => JSON.stringify(definition.config, null, 2), [definition.config]);
 	const state = useMemo(() => JSON.stringify(data, null, 2), [data]);
 	const dirty = !!draft && draft.text !== draft.original;
 	const conflict = !!draft && draft.revision !== revision;
 	const editing = draft && draft.field === section ? draft : undefined;
-	const text = editing?.text ?? (section === "source" ? source : config);
+	const originalOf = (field?: Field) => (field === "source" ? source : field === "dependencies" ? manifest : config);
+	const text = editing?.text ?? originalOf(field);
 	const json = useMemo(() => configOf(draft?.field === "config" ? draft.text : config), [draft, config]);
 	const error =
-		editing?.field === "config" ? json.error : editing && !editing.text.trim() ? "Source is empty." : undefined;
+		editing?.field === "dependencies"
+			? dependencyError(editing.text)
+			: editing?.field === "config"
+				? json.error
+				: editing && !editing.text.trim()
+					? "Source is empty."
+					: undefined;
 	const busy = stop.pending || save.pending || phase === "starting";
 	const askFor = (kind: Ask["kind"]) => setAsk({ kind, revision });
 	function begin(field: Field) {
-		const original = field === "source" ? source : config;
+		const original = originalOf(field);
 		setDraft({ field, original, text: original, revision, preview: false });
 	}
 	async function commit() {
@@ -202,12 +234,14 @@ function Pane({ held, route }: Props) {
 
 		const result = await save.run((ctx) => {
 			if (editing.field === "source") return manage.edit({ revision, source: editing.text }, ctx);
+			if (editing.field === "dependencies")
+				return manage.dependencies({ revision, dependencies: dependenciesOf(JSON.parse(editing.text)) }, ctx);
 			if (!json.value) throw new Error("Expected a JSON object.");
 			return manage.configure({ revision, config: json.value }, ctx);
 		});
 		if (result.kind === "done") setDraft(undefined);
 	}
-	const canLaunch = !!manage && !busy && !dirty;
+	const canLaunch = !!manage && !busy && !dirty && !needsPrepare && !report.preparing;
 	const launch = manage && (
 		<Action
 			label={live ? (pending ? "Restart and apply changes" : "Restart") : "Start"}
@@ -225,7 +259,16 @@ function Pane({ held, route }: Props) {
 	);
 	const askStop = ask?.kind === "stopEdit";
 	const discard = ask?.kind === "discard";
-	const act = discard ? "Discard" : askStop ? "Stop and edit" : ask?.kind === "restart" ? "Restart" : "Start";
+	const preparing = ask?.kind === "prepare";
+	const act = preparing
+		? "Prepare"
+		: discard
+			? "Discard"
+			: askStop
+				? "Stop and edit"
+				: ask?.kind === "restart"
+					? "Restart"
+					: "Start";
 	return (
 		<div className={styles.pane} lang="en" data-daemon-pane={section}>
 			<div className={styles.toolbar}>
@@ -277,6 +320,12 @@ function Pane({ held, route }: Props) {
 									v{revision}
 									{pending ? " · Pending restart" : ""}
 								</dd>
+								{direct > 0 && (
+									<>
+										<dt>Dependencies</dt>
+										<dd>{summary}</dd>
+									</>
+								)}
 								{started > 0 && (
 									<>
 										<dt>{live ? "Started" : "Last started"}</dt>
@@ -334,7 +383,7 @@ function Pane({ held, route }: Props) {
 					<section className={styles.file}>
 						<div className={styles.row}>
 							<span className={styles.label}>
-								{field === "source" ? "main.ts" : "JSON"}
+								{field === "dependencies" && !editing ? summary : field === "source" ? "main.ts" : "JSON"}
 								{field === "config" && pending && !editing ? " · Pending restart" : ""}
 							</span>
 							<div className={styles.actions}>
@@ -379,12 +428,26 @@ function Pane({ held, route }: Props) {
 													<EditIcon />
 												</Action>
 											)}
-											{!dirty && (!live || (field === "config" && pending)) && launch}
+											{field === "dependencies" && direct > 0 && !dirty && (
+												<Action
+													label="Prepare dependencies"
+													data-prepare=""
+													disabled={busy || report.preparing}
+													aria-busy={report.preparing}
+													onClick={() => askFor("prepare")}
+												>
+													<DownloadIcon />
+												</Action>
+											)}
+											{!dirty && !needsPrepare && (!live || (field !== "source" && pending)) && launch}
 										</>
 									))}
 								<Copy what={tabs[field]} text={text} />
 							</div>
 						</div>
+						{field === "dependencies" && !editing && report.dependencyError && (
+							<ErrorLine text={report.dependencyError} />
+						)}
 						{editing && (
 							<ErrorLine
 								text={
@@ -400,7 +463,13 @@ function Pane({ held, route }: Props) {
 							<TextArea
 								className={styles.editor}
 								data-input={field}
-								aria-label={field === "source" ? "TypeScript source" : "JSON config"}
+								aria-label={
+									field === "source"
+										? "TypeScript source"
+										: field === "dependencies"
+											? "npm dependencies"
+											: "JSON config"
+								}
 								monospace
 								spellCheck={false}
 								autoCapitalize="off"
@@ -416,6 +485,33 @@ function Pane({ held, route }: Props) {
 									}
 								}}
 							/>
+						) : field === "dependencies" && !editing ? (
+							<>
+								{direct > 0 && (
+									<table data-dependencies="" className={styles.logs}>
+										<tbody>
+											{Object.entries(dependencies).map(([name, version]) => (
+												<tr key={name}>
+													<td>{name}</td>
+													<td>{version}</td>
+												</tr>
+											))}
+										</tbody>
+									</table>
+								)}
+								{lock && (
+									<details className={styles.lock}>
+										<summary>package-lock.json</summary>
+										<div className={styles.row}>
+											<span className={styles.note}>
+												npm {lock.npm} · {lock.id.slice(0, 12)}
+											</span>
+											<Copy what="lockfile" text={lock.lockfile} />
+										</div>
+										<pre className={styles.code}>{lock.lockfile}</pre>
+									</details>
+								)}
+							</>
 						) : field === "source" ? (
 							<Source text={text} />
 						) : (
@@ -426,17 +522,27 @@ function Pane({ held, route }: Props) {
 			</div>
 			{ask && (manage || discard) && (
 				<ConfirmSheet
-					title={discard ? "Discard changes?" : askStop ? "Stop and edit source?" : `${act} “${name}”?`}
+					title={
+						preparing
+							? "Prepare dependencies?"
+							: discard
+								? "Discard changes?"
+								: askStop
+									? "Stop and edit source?"
+									: `${act} “${name}”?`
+					}
 					act={act}
 					danger={discard}
 					data={{ "data-daemon-confirm": ask.kind }}
 					onClose={() => setAsk(undefined)}
 					text={
-						discard
-							? "This cannot be undone."
-							: askStop
-								? "Start the daemon manually after editing."
-								: `${ask.kind === "restart" ? "This stops the current run first. " : ""}This code can access local files and Pi data with server privileges.`
+						preparing
+							? `Download packages from the public npm registry without install scripts. This does not start the daemon.`
+							: discard
+								? "This cannot be undone."
+								: askStop
+									? "Start the daemon manually after editing."
+									: `${ask.kind === "restart" ? "This stops the current run first. " : ""}${lock ? `This runs code from ${lock.total} locked packages. ` : ""}This code can access local files and Pi data with server privileges.`
 					}
 					onConfirm={async (ctx) => {
 						if (ask.kind === "discard") {
@@ -444,6 +550,10 @@ function Pane({ held, route }: Props) {
 							return;
 						}
 						if (!manage || ask.revision !== revision) throw new Error("The definition changed. Review it again.");
+						if (ask.kind === "prepare") {
+							await manage.prepare({ revision }, ctx);
+							return;
+						}
 						if (ask.kind === "stopEdit") {
 							await manage.stop(ctx);
 							begin("source");

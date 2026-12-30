@@ -1,16 +1,22 @@
 import { type Caller, callerKeyOf, contribute, defineFacet, forbidden, ThingPlace } from "@earendil-works/pi-roam/v1";
 import { OwnerAccess, ServerRuntime, thingServer } from "@earendil-works/pi-roam/v1/server";
 import { agentsHoldWork } from "@earendil-works/pi-roam/v1/server/control";
-import { Daemon, type DaemonId, Data, Definition } from "./contract.ts";
+import { Daemon, type DaemonId, Data, Definition, type Dependencies } from "./contract.ts";
+import { prepareEnvironment } from "./dependencies/environment.ts";
+import { dependenciesOf } from "./dependencies/spec.ts";
 import { daemonsPlugin as p } from "./plugin.ts";
 import { Run, Slot } from "./runtime.ts";
 import { heartbeat } from "./sample.ts";
 import type { Context } from "./scope.ts";
 
 const Definitions = p.thingValue(Daemon, "definition", {
-	version: 1,
+	version: 2,
+	migrate: (old, from) => {
+		if (from !== 1) throw new Error("Unknown definition version");
+		return { ...(old as Pick<Definition, "revision" | "config" | "source">), dependencies: {}, lock: null };
+	},
 	schema: Definition,
-	empty: { revision: 1, source: heartbeat, config: {} },
+	empty: { revision: 1, source: heartbeat, config: {}, dependencies: {}, lock: null },
 });
 function checked(config: Data) {
 	if (Buffer.byteLength(JSON.stringify(config)) > 65536) throw new Error("Config exceeds 64 KiB");
@@ -22,7 +28,7 @@ const State = p.thingValue(Daemon, "state", { version: 1, schema: Data, empty: {
 async function trusted(caller: Caller, ctx: Context) {
 	if (caller.kind === "person" && (await ctx.get(OwnerAccess, { callerKey: callerKeyOf(caller) })).owner.value) return;
 	if (caller.kind === "agent" && (await agentsHoldWork(caller.session, ctx))) return;
-	throw forbidden("Starting a daemon requires the Pi owner or an agent with Work on This device");
+	throw forbidden("Preparing or starting a daemon requires the Pi owner or an agent with Work on This device");
 }
 
 export default defineFacet((host) => {
@@ -31,7 +37,10 @@ export default defineFacet((host) => {
 		self.open(
 			async () => slots,
 			(all) => {
-				for (const slot of all.values()) slot.stop("Plugin unloaded");
+				for (const slot of all.values()) {
+					slot.cancelPreparation();
+					slot.stop("Plugin unloaded");
+				}
 				all.clear();
 			},
 		);
@@ -49,6 +58,8 @@ export default defineFacet((host) => {
 				thing,
 				{
 					source: input.source ?? heartbeat,
+					dependencies: dependenciesOf(input.dependencies ?? {}),
+					lock: null,
 					config: checked(input.config ?? (input.source === undefined ? { intervalMs: 5000 } : {})),
 					revision: 1,
 				},
@@ -57,6 +68,7 @@ export default defineFacet((host) => {
 		},
 		deleted: async (thing) => {
 			const slot = slots.get(thing);
+			slot?.cancelPreparation();
 			if (slot)
 				await slot.serial(async () => {
 					slot.stop("Deleted");
@@ -81,15 +93,26 @@ export default defineFacet((host) => {
 				if (place.workspace.value !== workspace) throw forbidden("Manage this daemon in its home workspace");
 			};
 			// 配置可以预先保存；正在运行的那一代仍然读取启动时的快照。
-			const change = (revision: number, patch: { source: string } | { config: Data }, ctx: Context) =>
+			const change = (
+				revision: number,
+				patch: { source: string } | { config: Data } | { dependencies: Dependencies; lock: null },
+				ctx: Context,
+			) =>
 				slot.serial(async () => {
 					await atHome(ctx);
 					if ("source" in patch && slot.active) throw new Error("Stop the daemon before editing its source");
 					if ("config" in patch) checked(patch.config);
 					await definition.update((old) => {
 						if (old.revision !== revision) throw new Error("Revision conflict. Read the definition again");
+						// Reformatting the map must not re-resolve transitive dependencies.
+						if (
+							"dependencies" in patch &&
+							JSON.stringify(dependenciesOf(old.dependencies)) === JSON.stringify(patch.dependencies)
+						)
+							return { ...old, revision: old.revision + 1 };
 						return { ...old, ...patch, revision: old.revision + 1 };
 					}, ctx);
+					slot.cancelPreparation();
 					slot.saved(revision + 1);
 					return null;
 				});
@@ -102,8 +125,7 @@ export default defineFacet((host) => {
 						const saved = definition.value.value;
 						if (saved.revision !== revision)
 							throw new Error("Revision changed. Review the definition before starting");
-						if (restart && slot.active) slot.stop("Restarting");
-						await slot.start(runtime.value.host, saved, workspace, ctx);
+						await slot.start(runtime.value.host, saved, workspace, ctx, runtime.value.cacheDir, restart);
 						return null;
 					});
 			return {
@@ -112,6 +134,34 @@ export default defineFacet((host) => {
 				report: () => report,
 				edit: ({ source, revision }, ctx) => change(revision, { source }, ctx),
 				configure: ({ config, revision }, ctx) => change(revision, { config }, ctx),
+				dependencies: ({ revision, dependencies }, ctx) =>
+					change(revision, { dependencies: dependenciesOf(dependencies), lock: null }, ctx),
+				prepare: async ({ revision }, ctx) => {
+					await trusted(caller, ctx);
+					await atHome(ctx);
+					const saved = definition.value.value;
+					if (saved.revision !== revision) throw new Error("Revision conflict. Read the definition again");
+					return slot.prepare(ctx, async (signal) => {
+						const { lock, cached } = await prepareEnvironment(runtime.value.cacheDir, saved, signal);
+						return slot.serial(async () => {
+							signal.throwIfAborted();
+							await atHome(ctx);
+							await trusted(caller, ctx);
+							signal.throwIfAborted();
+							if (definition.value.value.revision !== revision)
+								throw new Error("Revision changed during prepare");
+							const changed = lock?.id !== saved.lock?.id;
+							if (changed) {
+								await definition.update((old) => {
+									if (old.revision !== revision) throw new Error("Revision changed during prepare");
+									return { ...old, lock, revision: revision + 1 };
+								}, ctx);
+								slot.saved(revision + 1);
+							}
+							return { revision: revision + Number(changed), cached, total: lock?.total ?? 0 };
+						});
+					});
+				},
 				start: launch(false),
 				restart: launch(true),
 				stop: async (ctx) =>
